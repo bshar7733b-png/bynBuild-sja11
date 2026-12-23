@@ -1,0 +1,90 @@
+name: Build Bashar Gifts APK
+
+on:
+  push:
+    branches: [ "**" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+
+      - name: Generate Android platform files & remove test folder
+        run: |
+          flutter create --platforms=android --org com.bashar --project-name bashar_gifts .
+          rm -rf test
+
+      - name: Apply native Kotlin WhatsApp direct sender, FileProvider & permissions
+        run: |
+          mkdir -p android/app/src/main/kotlin/com/bashar/gifts
+          cp native_overlay/app/src/main/kotlin/com/bashar/gifts/MainActivity.kt android/app/src/main/kotlin/com/bashar/gifts/MainActivity.kt
+          mkdir -p android/app/src/main/res/xml
+          cp native_overlay/app/src/main/res/xml/file_paths.xml android/app/src/main/res/xml/file_paths.xml
+
+          python3 - << 'EOF'
+          import pathlib
+          manifest_path = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          xml = manifest_path.read_text(encoding="utf-8")
+
+          if "android.permission.INTERNET" not in xml:
+              xml = xml.replace(
+                  "<application",
+                  '<uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+
+    <application'
+              )
+
+          if "<queries>" not in xml:
+              xml = xml.replace(
+                  "</manifest>",
+                  '    <queries>
+        <package android:name="com.whatsapp"/>
+    </queries>
+</manifest>'
+              )
+
+          provider_block = '''        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+    </application>'''
+
+          if "androidx.core.content.FileProvider" not in xml:
+              xml = xml.replace("</application>", provider_block)
+
+          manifest_path.write_text(xml, encoding="utf-8")
+          EOF
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: bashar-gifts-release-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
